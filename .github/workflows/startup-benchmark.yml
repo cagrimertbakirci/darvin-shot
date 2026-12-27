@@ -1,0 +1,65 @@
+name: startup benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version to measure"
+        required: true
+        default: "0.9.2"
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Measure install, start and idle memory (5 runs, median)
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "https://github.com/cagrimertbakirci/darvin-shot/releases/download/desktop-v$env:VERSION"
+          $dir = Join-Path $env:RUNNER_TEMP 'bench'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exeName = "darvins-selection_$($env:VERSION)_x64-setup.exe"
+          Invoke-WebRequest -Uri "$base/$exeName" -OutFile (Join-Path $dir $exeName)
+          Invoke-WebRequest -Uri "$base/checksums.txt" -OutFile (Join-Path $dir 'checksums.txt')
+          $want = (Select-String -Path (Join-Path $dir 'checksums.txt') -Pattern ([regex]::Escape($exeName))).Line.Split(' ')[0]
+          $got = (Get-FileHash -Algorithm SHA256 (Join-Path $dir $exeName)).Hash.ToLower()
+          if ($want -ne $got) { throw "checksum mismatch" }
+          "download_bytes=$((Get-Item (Join-Path $dir $exeName)).Length)"
+
+          $runs = 5
+          $install = @(); $ready = @(); $idle = @()
+          for ($i = 1; $i -le $runs; $i++) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            Start-Process -FilePath (Join-Path $dir $exeName) -ArgumentList '/S' -Wait
+            $install += $sw.ElapsedMilliseconds
+
+            $exe = Get-ChildItem -Path $env:LOCALAPPDATA, ${env:ProgramFiles} -Recurse -Depth 3 -Filter 'darvin-shot.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $exe) { throw "installed binary not found" }
+
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $exe.FullName -PassThru
+            $idleOk = $p.WaitForInputIdle(30000)
+            $ready += $sw.ElapsedMilliseconds
+            Start-Sleep -Seconds 20
+            $p.Refresh()
+            $idle += [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
+            if (-not $idleOk) { "run=$i window_ready=no" }
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+
+            $un = Get-ChildItem -Path (Split-Path $exe.FullName) -Filter 'uninstall*.exe' | Select-Object -First 1
+            if ($un) { Start-Process -FilePath $un.FullName -ArgumentList '/S' -Wait }
+            Start-Sleep -Seconds 2
+            if (Test-Path $exe.FullName) { throw "uninstall left the binary" }
+          }
+          function Median($xs) { $s = $xs | Sort-Object; $s[[int][math]::Floor($s.Count / 2)] }
+          "install_ms_median=$(Median $install)"
+          "window_ready_ms_median=$(Median $ready)"
+          "idle_private_mb_median=$(Median $idle)"
