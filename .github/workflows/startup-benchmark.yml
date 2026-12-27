@@ -51,8 +51,11 @@ jobs:
             $ready += $sw.ElapsedMilliseconds
             Start-Sleep -Seconds 20
             $p.Refresh()
-            $idle += [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
-            if (-not $idleOk) { "run=$i window_ready=no" }
+            $root = Split-Path $exe.FullName
+            $tree = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) }
+            $mb = [math]::Round((($tree | Measure-Object PrivateMemorySize64 -Sum).Sum) / 1MB, 1)
+            $idle += $mb
+            "run=$i alive=$(-not $p.HasExited) processes_in_install_dir=$($tree.Count) private_mb=$mb window_ready=$idleOk
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
 
