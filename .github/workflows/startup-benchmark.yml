@@ -1,6 +1,8 @@
 name: startup benchmark
 
 on:
+  push:
+    branches: [bench/startup-benchmark]
   workflow_dispatch:
     inputs:
       version:
