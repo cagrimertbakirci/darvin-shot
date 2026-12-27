@@ -21,7 +21,7 @@ jobs:
       - name: Measure install, start and idle memory (5 runs, median)
         shell: pwsh
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || '0.9.2' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $base = "https://github.com/cagrimertbakirci/darvin-shot/releases/download/desktop-v$env:VERSION"
